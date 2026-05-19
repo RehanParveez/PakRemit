@@ -2,6 +2,7 @@ from django.db import transaction
 from wallets.models import Wallet, WalletLimit, WalletBookings, WalletRecord
 from decimal import Decimal
 from django.utils import timezone
+from datetime import timedelta
 from django.db.models import Sum
 from parent.sharding_utils import get_current_shard
 
@@ -20,41 +21,45 @@ class WalletService:
     amount = Decimal(str(amount))
     with transaction.atomic():
       wallet = Wallet.objects.select_for_update().get(id=wallet_id)
+      if wallet.status != 'active':
+        raise ValueError(f'cant deposit to a {wallet.status} wallet.')
       wallet.balance += amount
       wallet.save() 
       WalletRecord.objects.create(wallet=wallet, amount=amount, type = 'credit', description=description)
       return wallet
 
   @staticmethod
-  def reserve_funds(wallet_id, amount, reason, timeout_minutes=30):
+  def reserve_funds(wallet_id, amount, reason, timeout_minutes=30, shard=None):
     amount = Decimal(str(amount))
-    current_shard = get_current_shard()
+    current_shard = shard or get_current_shard()
     with transaction.atomic(using=current_shard):
-      wallet = Wallet.objects.select_for_update().get(id=wallet_id)
+      wallet = Wallet.objects.using(current_shard).select_for_update().get(id=wallet_id)
+      if wallet.status != 'active':
+        raise ValueError(f'cant reserve funds on a {wallet.status} wallet.')
             
       if wallet.available_balance < amount:
         raise ValueError('avail bal is not enough.')
       wallet.reserved_balance += amount
-      wallet.save()
-      booking = WalletBookings.objects.create(wallet=wallet, amount=amount, reason=reason,
-        expires_at=timezone.now() + timezone.timedelta(minutes=timeout_minutes))
+      wallet.save(using=current_shard)
+      booking = WalletBookings.objects.using(current_shard).create(wallet=wallet, amount=amount, reason=reason,
+        expires_at=timezone.now() + timedelta(minutes=timeout_minutes))
       return booking
   
   @staticmethod
-  def commit_funds(booking_id):
-    current_shard = get_current_shard()
+  def commit_funds(booking_id, shard=None):
+    current_shard = shard or get_current_shard()
     with transaction.atomic(using=current_shard):
-      booking = WalletBookings.objects.select_for_update().get(id=booking_id) 
+      booking = WalletBookings.objects.using(current_shard).select_for_update().get(id=booking_id) 
       if booking.is_committed or booking.is_released:
         raise ValueError('the booking is alr proces.')
       wallet = booking.wallet
       wallet.balance -= booking.amount
       wallet.reserved_balance -= booking.amount
-      wallet.save() 
+      wallet.save(using=current_shard) 
 
-      WalletRecord.objects.create(wallet=wallet, amount=booking.amount, type = 'debit', description = f'payment for {booking.reason}')
+      WalletRecord.objects.using(current_shard).create(wallet=wallet, amount=booking.amount, type = 'debit', description = f'payment for {booking.reason}')
       booking.is_committed = True
-      booking.save()  
+      booking.save(using=current_shard)  
       return True
   
   @staticmethod
@@ -80,7 +85,10 @@ class WalletService:
   def upgrade_tier(wallet_id, new_tier):
     with transaction.atomic():
       wallet = Wallet.objects.select_related('limit').get(id=wallet_id)
-      limit = wallet.limit  
+      limit = wallet.limit
+      valid_tiers = ['tier1', 'tier2', 'tier3']
+      if new_tier not in valid_tiers:
+        raise ValueError(f'wrong tier: {new_tier}')
       if new_tier == 'tier1':
         limit.daily_limit = Decimal('20000.00')
         limit.transaction_limit = Decimal('10000.00')

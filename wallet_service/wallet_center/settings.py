@@ -220,3 +220,6 @@ CACHES = {
         },
     },
 }
+
+if 'test' in sys.argv:
+  DATABASE_ROUTERS = []

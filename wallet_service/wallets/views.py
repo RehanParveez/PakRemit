@@ -148,8 +148,8 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     set_current_shard(actual_shard)
 
     try:
-      wallet = Wallet.objects.get(id=wallet_id)
-      booking = WalletService.reserve_funds(wallet_id=wallet.id, amount=amount, reason=f'TXN_{transaction_id}')
+      wallet = Wallet.objects.using(actual_shard).get(id=wallet_id)
+      booking = WalletService.reserve_funds(wallet_id=wallet.id, amount=amount, reason=f'TXN_{transaction_id}', shard=actual_shard)
       return Response({'booking_id': str(booking.id)}, status=200)
     except ValueError as e:
       return Response({'err': str(e)}, status=400)
@@ -170,8 +170,8 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
        else:
         actual_shard = 'shard_2'
        set_current_shard(actual_shard)
-       booking = WalletBookings.objects.get(id=booking_temp.id)
-       success = WalletService.commit_funds(booking.id)
+       booking = WalletBookings.objects.using(actual_shard).get(id=booking_temp.id)
+       success = WalletService.commit_funds(booking.id, shard=actual_shard)
        if success:
         return Response({'status': 'settled'}, status=200)
        return Response({'err': 'settlement failed'}, status=400)

@@ -12,6 +12,15 @@ from django.conf import settings
 from wallets.permissions import InternalServiceGuard, WalletAccessPermission
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth.models import User
+from django.test import TestCase
+from wallets.router import WalletShardRouter
+import uuid
+import time
+import threading
+from wallets.models import Wallet, WalletLimit
+from decimal import Decimal
+from django.test import TestCase
+from wallets.selectors import WalletSelector
 
 VALID_SHARDS = ['shard_1', 'shard_2']
 
@@ -395,3 +404,188 @@ class WalletAccessHasObjectPermTests(APITestCase):
     request.auth = None
     obj = make_obj(user_id=self.user_id)
     self.assertFalse(self.perm.has_object_permission(request, view, obj))
+    
+    
+class MockModel:
+  class _meta:
+    app_label = 'wallets'
+
+class NonShardedModel:
+  class _meta:
+    app_label = 'auth'
+
+class WalletShardRouterTests(TestCase):
+  def setUp(self):
+    self.router = WalletShardRouter()
+    clear_current_shard()
+
+  def tearDown(self):
+    clear_current_shard()
+
+  def test_db_for_read_returns_shard_when_shard_is_set(self):
+    set_current_shard('shard_1')
+    result = self.router.db_for_read(MockModel)
+    self.assertEqual(result, 'shard_1')
+
+  def test_db_for_read_returns_default_when_no_shard_set(self):
+    result = self.router.db_for_read(MockModel)
+    self.assertEqual(result, 'default')
+
+  def test_db_for_read_returns_default_for_non_sharded_app(self):
+    set_current_shard('shard_1')
+    result = self.router.db_for_read(NonShardedModel)
+    self.assertEqual(result, 'default')
+
+  def test_db_for_write_returns_shard_when_shard_is_set(self):
+    set_current_shard('shard_2')
+    result = self.router.db_for_write(MockModel)
+    self.assertEqual(result, 'shard_2')
+
+  def test_db_for_write_returns_default_when_no_shard_set(self):
+    result = self.router.db_for_write(MockModel)
+    self.assertEqual(result, 'default')
+
+  def test_db_for_write_returns_default_for_non_sharded_app(self):
+    set_current_shard('shard_1')
+    result = self.router.db_for_write(NonShardedModel)
+    self.assertEqual(result, 'default')
+
+  def test_allow_relation_returns_true_for_two_sharded_models(self):
+    result = self.router.allow_relation(MockModel(), MockModel(), **{})
+    self.assertTrue(result)
+
+  def test_allow_relation_returns_none_for_mixed_models(self):
+    result = self.router.allow_relation(MockModel(), NonShardedModel(), **{})
+    self.assertIsNone(result)
+
+  def test_allow_relation_returns_none_for_two_non_sharded_models(self):
+    result = self.router.allow_relation(NonShardedModel(), NonShardedModel(), **{})
+    self.assertIsNone(result)
+
+  def test_allow_migrate_returns_true_for_sharded_app(self):
+    result = self.router.allow_migrate('shard_1', 'wallets')
+    self.assertTrue(result)
+
+  def test_allow_migrate_returns_true_for_limits_app(self):
+    result = self.router.allow_migrate('shard_2', 'limits')
+    self.assertTrue(result)
+
+  def test_allow_migrate_returns_none_for_non_sharded_app(self):
+    result = self.router.allow_migrate('default', 'auth')
+    self.assertIsNone(result)
+
+  def test_shard_changes_between_requests(self):
+    set_current_shard('shard_1')
+    result1 = self.router.db_for_read(MockModel)
+    clear_current_shard()
+    set_current_shard('shard_2')
+    result2 = self.router.db_for_read(MockModel)
+    self.assertEqual(result1, 'shard_1')
+    self.assertEqual(result2, 'shard_2')
+
+  def test_clear_shard_makes_router_return_default(self):
+    set_current_shard('shard_1')
+    clear_current_shard()
+    result = self.router.db_for_read(MockModel)
+    self.assertEqual(result, 'default')
+
+class ShardingUtilsTests(TestCase):
+  def tearDown(self):
+    clear_current_shard()
+
+  def test_set_and_get_current_shard(self):
+    set_current_shard('shard_1')
+    self.assertEqual('shard_1', get_current_shard())
+
+  def test_get_current_shard_returns_none_when_not_set(self):
+    result = get_current_shard()
+    self.assertIsNone(result)
+
+  def test_clear_current_shard_removes_shard(self):
+    set_current_shard('shard_1')
+    clear_current_shard()
+    self.assertIsNone(get_current_shard())
+
+  def test_clear_current_shard_does_not_raise_when_not_set(self):
+    try:
+      clear_current_shard()
+    except Exception:
+      self.fail('the clear_current_shard gave exception when no shard was set')
+
+  def test_get_shard_for_user_returns_shard_1_or_shard_2(self):
+    result = get_shard_for_user(uuid.uuid4())
+    self.assertIn(result, ['shard_1', 'shard_2'])
+
+  def test_get_shard_for_user_is_deterministic(self):
+    user_id = uuid.uuid4()
+    result1 = get_shard_for_user(user_id)
+    result2 = get_shard_for_user(user_id)
+    self.assertEqual(result1, result2)
+
+  def test_get_shard_for_user_different_users_can_get_different_shards(self):
+    results = set()
+    for _ in range(20):
+      results.add(get_shard_for_user(uuid.uuid4()))
+    self.assertEqual(len(results), 2)
+
+  def test_shard_is_thread_local(self):
+    results = {}
+    def set_and_get(shard_name, key):
+      set_current_shard(shard_name)
+      time.sleep(0.05)
+      results[key] = get_current_shard()
+    t1 = threading.Thread(target=set_and_get, args=('shard_1', 't1'))
+    t2 = threading.Thread(target=set_and_get, args=('shard_2', 't2'))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    self.assertEqual(results['t1'], 'shard_1')
+    self.assertEqual(results['t2'], 'shard_2')
+   
+    
+def make_wallet(user_id=None, currency = 'pkr', status = 'active'):
+  uid = user_id or uuid.uuid4()
+  wallet = Wallet.objects.create(user_id=uid, currency=currency, balance=Decimal('1000.00'), reserved_balance=Decimal('0.00'), status=status)
+  WalletLimit.objects.create(wallet=wallet)
+  return wallet
+
+class WalletSelectorTests(TestCase):
+  def setUp(self):
+    self.user_id = uuid.uuid4()
+    self.wallet = make_wallet(user_id=self.user_id, currency = 'pkr')
+
+  def test_get_wallet_with_limits_currency_lookup_is_case_insensitive(self):
+    result = WalletSelector.get_wallet_with_limits(self.user_id, 'PKR')
+    self.assertEqual(result.id, self.wallet.id)
+
+  def test_get_wallet_with_limits_raises_for_wrong_currency(self):
+    with self.assertRaises(Wallet.DoesNotExist):
+      WalletSelector.get_wallet_with_limits(self.user_id, 'usd')
+
+  def test_get_wallet_with_limits_raises_for_wrong_user(self):
+    with self.assertRaises(Wallet.DoesNotExist):
+      WalletSelector.get_wallet_with_limits(uuid.uuid4(), 'pkr')
+
+  def test_get_user_wallets_does_not_return_other_users_wallets(self):
+    make_wallet(user_id=uuid.uuid4(), currency='pkr')
+    result = WalletSelector.get_user_wallets(self.user_id)
+    self.assertEqual(result.count(), 1)
+
+  def test_get_user_wallets_returns_empty_for_unknown_user(self):
+    result = WalletSelector.get_user_wallets(uuid.uuid4())
+    self.assertEqual(result.count(), 0)
+
+  def test_get_frozen_wallets_does_not_return_active_wallets(self):
+    make_wallet(status = 'active')
+    result = WalletSelector.get_frozen_wallets()
+    for wallet in result:
+      self.assertNotEqual(wallet.status, 'active')
+
+  def test_get_frozen_wallets_returns_both_frozen_and_suspended(self):
+    make_wallet(status = 'frozen')
+    make_wallet(status = 'suspended')
+    result = WalletSelector.get_frozen_wallets()
+    statuses = set(result.values_list('status', flat=True))
+    self.assertIn('frozen', statuses)
+    self.assertIn('suspended', statuses)

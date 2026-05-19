@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 import sys
 from datetime import timedelta
+import tempfile
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -192,3 +193,5 @@ CACHES = {
         },
     },
 }
+
+MEDIA_ROOT = tempfile.mkdtemp()
