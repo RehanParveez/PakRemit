@@ -10,14 +10,14 @@ class LimitCheckService:
   def check_daily_limit(wallet, amount):
     limit_config = wallet.limit 
     usage, _ = DailySpending.objects.get_or_create(wallet=wallet, date=timezone.now().date())
-    return (usage.total_spent + Decimal(amount)) <= limit_config.daily_limit
+    return (Decimal(str(usage.total_spent)) + Decimal(str(amount))) <= limit_config.daily_limit
 
   @staticmethod
   def check_monthly_limit(wallet, amount):
     limit_config = wallet.limit
     now = timezone.now()
     usage, _ = MonthlySpending.objects.get_or_create(wallet=wallet, year=now.year, month=now.month)
-    return (usage.total_spent + Decimal(amount)) <= limit_config.monthly_limit
+    return (Decimal(str(usage.total_spent)) + Decimal(str(amount))) <= limit_config.monthly_limit
 
   @staticmethod
   def check_transaction_limit(wallet, amount):

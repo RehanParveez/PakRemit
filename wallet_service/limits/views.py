@@ -7,7 +7,7 @@ from limits.serializers.detail import FraudFlagSerializer, FraudResolutionSerial
 from rest_framework.response import Response
 
 class SpendingViewSet(viewsets.ReadOnlyModelViewSet):
-  permission_class = [PakRemitPermission]
+  permission_classes = [PakRemitPermission]
   serializer_class = DailySpendingSerializer
 
   def get_queryset(self):
@@ -56,7 +56,7 @@ class FraudFlagViewSet(viewsets.ModelViewSet):
     flag = self.get_object()
     if flag.is_resolved:
       return Response({'err': 'this flag is already resol'}, status=400)    
-    serializer = FraudResolutionSerializer(flag, data=request.data, context={'request': request}, partial=True)
+    serializer = FraudResolutionSerializer(flag, data=request.data, context={'request': request})
     if serializer.is_valid():
       serializer.save()
       return Response({'status': 'flag resolved'})

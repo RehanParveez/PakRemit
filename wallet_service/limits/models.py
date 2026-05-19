@@ -1,11 +1,12 @@
 from django.db import models
 from parent.models import BaseModel 
 from django.utils import timezone
+from decimal import Decimal
 
 class DailySpending(BaseModel):
   wallet = models.ForeignKey('wallets.Wallet', on_delete=models.CASCADE, related_name = 'daily_spendings')
   date = models.DateField(default=timezone.now)
-  total_spent = models.DecimalField(max_digits=40, decimal_places=2, default=0.00)
+  total_spent = models.DecimalField(max_digits=40, decimal_places=2, default=Decimal('0.00'))
   transaction_count = models.IntegerField(default=0)
   
   class Meta:
@@ -19,7 +20,7 @@ class MonthlySpending(BaseModel):
   wallet = models.ForeignKey('wallets.Wallet', on_delete=models.CASCADE, related_name = 'monthly_spendings')
   year = models.IntegerField()
   month = models.IntegerField()
-  total_spent = models.DecimalField(max_digits=40, decimal_places=2, default=0.00)
+  total_spent = models.DecimalField(max_digits=40, decimal_places=2, default=Decimal('0.00'))
   transaction_count = models.IntegerField(default=0)
 
   class Meta:
