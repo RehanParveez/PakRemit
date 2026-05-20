@@ -9,49 +9,49 @@ from celery import current_app
 from django.conf import settings
 from parent.circuit_utils import breaker_call, WALLET_BREAKER
 import logging
+from transactions.services import StateMachine
+from django.db import transaction
 
 logger = logging.getLogger(__name__)
 
 @shared_task
 def process_transaction_async(transaction_id):
-  with shard_context():
-    txn = Transaction.objects.filter(id=transaction_id).first()
-    if not txn:
-      return f'Transaction {transaction_id} not found.'
-    txn.status = 'validating'
-    txn.save(update_fields=['status'])
-    url_reserve = f'{settings.WALLET_SERVICE_URL}/wallets/wallet/reserve/'
-    headers = {'X-Internal-Token': settings.INTERNAL_SERVICE_SECRET}
-    payload = {'wallet_id': str(txn.from_wallet_id), 'amount': str(txn.amount), 'transaction_id': str(txn.id)}
-    response, error = breaker_call(WALLET_BREAKER, requests.post, url_reserve, json=payload, headers=headers, timeout=10)
-    if error:
-      logger.error('wallet reserve circuit open for txn %s: %s', transaction_id, error)
-      txn.status = 'failed'
-      txn.save(update_fields=['status'])
-      return 'Failed at reservation, the wallet serv is unavail.'
-    if response.status_code != 200:
-      txn.status = 'failed'
-      txn.save(update_fields=['status'])
-      return 'Failed at reservation.'
+  raw_txn = Transaction.objects.filter(id=transaction_id).first()
+  if not raw_txn:
+    return f'transaction {transaction_id} is not pres.'
+  with shard_context(raw_txn.created_at):
+    with transaction.atomic():
+      txn = Transaction.objects.select_for_update().filter(id=transaction_id).first()
+      StateMachine.transition(txn, 'validating')
+      url_reserve = f'{settings.WALLET_SERVICE_URL}/wallets/wallet/reserve/'
+      headers = {'X-Internal-Token': settings.INTERNAL_SERVICE_SECRET}
+      payload = {'wallet_id': str(txn.from_wallet_id), 'amount': str(txn.amount), 'transaction_id': str(txn.id)}
+      response, error = breaker_call(WALLET_BREAKER, requests.post, url_reserve, json=payload, headers=headers, timeout=10)
+      if error:
+        logger.error('wallet reserve circuit open for txn %s: %s', transaction_id, error)
+        StateMachine.transition(txn, 'failed')
+        return 'Failed at reservation, the wallet serv is unavail.'
+      if response.status_code != 200:
+        StateMachine.transition(txn, 'failed')
+        return 'Failed at reservation.'
 
-    txn.status = 'processing'
-    txn.save(update_fields=['status'])
-    time.sleep(2) 
-    url_settle = f'{settings.WALLET_SERVICE_URL}/wallets/wallet/settle/'
-    settle_response, error = breaker_call(WALLET_BREAKER, requests.post, url_settle, json={'transaction_id': str(txn.id)}, headers=headers, timeout=10)
-    if error:
-      logger.error('wallet settle circuit open for txn %s: %s', transaction_id, error)
-      txn.status = 'failed'
-      txn.save(update_fields=['status'])
-      return 'Failed at settlement, the wallet serv is unavail.'
-    if settle_response.status_code != 200:
-      txn.status = 'failed'
-      txn.save(update_fields=['status'])
-      return 'Failed at settlement.'
-    txn.status = 'completed'
-    txn.completed_at = timezone.now()
-    txn.save(update_fields=['status', 'completed_at'])
-    # from transactions.tasks import send_transaction_email # impor this here due to circular impor issue
+      StateMachine.transition(txn, 'processing')
+      time.sleep(2) 
+      url_settle = f'{settings.WALLET_SERVICE_URL}/wallets/wallet/settle/'
+      settle_response, error = breaker_call(WALLET_BREAKER, requests.post, url_settle, json={'transaction_id': str(txn.id)}, headers=headers, timeout=10)
+      if error:
+        logger.error('wallet settle circuit open for txn %s: %s', transaction_id, error)
+        StateMachine.transition(txn, 'failed')
+        return 'Failed at settlement, the wallet serv is unavail.'
+      if settle_response.status_code != 200:
+        StateMachine.transition(txn, 'failed')
+        return 'Failed at settlement.'
+      StateMachine.transition(txn, 'clearing')
+      StateMachine.transition(txn, 'settled')
+      StateMachine.transition(txn, 'completed')
+      txn.completed_at = timezone.now()
+      txn.save(update_fields=['completed_at'])
+  
     current_app.send_task('emails.tasks.send_transaction_notification', args=[str(txn.id), 'rehanrural@gmail.com', 'rehanrural@gmail.com'], queue = 'notifications')
     current_app.send_task('webhooks.tasks.trigger_transaction_webhook', args=[str(txn.id), str(txn.to_wallet_id)], queue = 'notifications')
     return f'the transa {txn.id} is finished.'

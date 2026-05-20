@@ -1,6 +1,5 @@
 from django.db import models
 from parent.models import BaseModel
-from django.utils import timezone
 
 class Transaction(BaseModel):
   CURRENCY_CHOICES = (

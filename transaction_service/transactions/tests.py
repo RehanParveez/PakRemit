@@ -6,6 +6,17 @@ from rest_framework.request import Request
 from rest_framework.parsers import JSONParser
 from django.utils import timezone
 from datetime import timedelta
+from django.test import TestCase, override_settings
+from transactions.router import TransactionShardRouter
+from datetime import datetime
+from transactions.utils import get_transaction_shard
+from django.test import TransactionTestCase
+from django.db import transaction
+from transactions.models import Transaction
+from unittest.mock import patch, MagicMock
+from transactions.services import StateMachine
+from django.utils import timezone
+from transactions.tasks import process_transaction_async
 
 factory = APIRequestFactory()
 view = APIView()
@@ -136,3 +147,138 @@ class RefundPermission_Tests(APITestCase):
     just_inside = timezone.now() - timedelta(days=30) + timedelta(seconds=1)
     obj = make_obj(status = 'completed', completed_at=just_inside)
     self.assertTrue(self.perm.has_object_permission(self._req(), view, obj))
+    
+    
+class MockTransactionModel:
+  class _meta:
+    app_label = 'transactions'
+
+class MockNonTransactionModel:
+  class _meta:
+    app_label = 'auth'
+
+class MockInstance:
+  def __init__(self, created_at=None):
+    self.created_at = created_at
+
+class TransactionShardRouterTests(TestCase):
+  def setUp(self):
+    self.router = TransactionShardRouter()
+
+  def test_db_for_read_returns_default_for_non_transaction_model(self):
+    result = self.router.db_for_read(MockNonTransactionModel)
+    self.assertEqual(result, 'default')
+
+  def test_db_for_write_returns_default_for_non_transaction_model(self):
+    result = self.router.db_for_write(MockNonTransactionModel)
+    self.assertEqual(result, 'default')
+
+  def test_db_for_read_uses_instance_created_at_when_available(self):
+    instance = MockInstance(created_at=datetime(2026, 5, 15, tzinfo=timezone.UTC))
+    result = self.router.db_for_read(MockTransactionModel, instance=instance)
+    self.assertIn('2026_05', result)
+
+  def test_db_for_read_falls_back_to_current_shard_when_no_instance(self):
+    result = self.router.db_for_read(MockTransactionModel)
+    current_month = timezone.now().strftime('%Y_%m')
+    self.assertIn(current_month, result)
+
+  def test_db_for_write_always_uses_current_shard(self):
+    result = self.router.db_for_write(MockTransactionModel)
+    current_month = timezone.now().strftime('%Y_%m')
+    self.assertIn(current_month, result)
+
+  def test_allow_relation_returns_true_for_two_transaction_models(self):
+    result = self.router.allow_relation(MockTransactionModel(), MockTransactionModel())
+    self.assertTrue(result)
+
+  def test_allow_relation_returns_none_for_mixed_models(self):
+    result = self.router.allow_relation(MockTransactionModel(), MockNonTransactionModel())
+    self.assertIsNone(result)
+
+  def test_allow_relation_returns_none_for_two_non_transaction_models(self):
+    result = self.router.allow_relation(MockNonTransactionModel(), MockNonTransactionModel())
+    self.assertIsNone(result)
+
+  def test_allow_migrate_returns_true_for_transaction_app_on_transaction_db(self):
+    result = self.router.allow_migrate('transaction_2026_05', 'transactions')
+    self.assertTrue(result)
+
+  def test_allow_migrate_returns_false_for_transaction_app_on_default_db(self):
+    result = self.router.allow_migrate('default', 'transactions')
+    self.assertFalse(result)
+
+  def test_allow_migrate_returns_true_for_non_transaction_app_on_default_db(self):
+    result = self.router.allow_migrate('default', 'auth')
+    self.assertTrue(result)
+
+  def test_allow_migrate_returns_false_for_non_transaction_app_on_transaction_db(self):
+    result = self.router.allow_migrate('transaction_2026_05', 'auth')
+    self.assertFalse(result)
+
+  def test_gap_db_for_read_instance_with_none_created_at_falls_back_gracefully(self):
+    instance = MockInstance(created_at=None)
+    try:
+      result = self.router.db_for_read(MockTransactionModel, instance=instance)
+      self.assertIsNotNone(result)
+    except Exception as e:
+      self.fail(f'db_for_read crashed with instance.created_at=None: {e}')
+
+class GetTransactionShardTests(TestCase):
+  def test_returns_current_month_shard_when_no_timestamp(self):
+    result = get_transaction_shard()
+    current_month = timezone.now().strftime('%Y_%m')
+    self.assertIn(current_month, result)
+
+  def test_returns_correct_shard_for_given_timestamp(self):
+    ts = datetime(2026, 5, 10, tzinfo=timezone.UTC)
+    result = get_transaction_shard(ts)
+    self.assertIn('2026_05', result)
+
+  def test_returns_different_shard_for_different_months(self):
+    ts_may = datetime(2026, 5, 1, tzinfo=timezone.UTC)
+    ts_june = datetime(2026, 6, 1, tzinfo=timezone.UTC)
+    result_may = get_transaction_shard(ts_may)
+    result_june = get_transaction_shard(ts_june)
+    self.assertNotEqual(result_may, result_june)
+
+  def test_falls_back_to_default_when_shard_not_in_databases(self):
+    ts = datetime(2020, 1, 1, tzinfo=timezone.UTC)
+    result = get_transaction_shard(ts)
+    self.assertIn(result, ['default', 'transaction_2026_05', 'transaction_2026_06'])
+
+  def test_gap_returns_default_when_no_matching_shard_exists(self):
+    ts = datetime(2020, 1, 1, tzinfo=timezone.UTC)
+    with override_settings(DATABASES={'default': {}}):
+      result = get_transaction_shard(ts)
+      self.assertEqual(result, 'default')
+      
+class TransactionSignalAndTaskTests(TransactionTestCase):
+  @patch('transactions.tasks.process_transaction_async.delay')
+  def test_signal_fires_before_db_commit_causes_race_condition(self, mock_task_delay):
+    
+    with transaction.atomic():
+      txn = Transaction.objects.create(from_wallet_id = 'a8b7c6d5-e4f3-a2b1-3456-675748392288', to_wallet_id = 'b9c8d7e6-f5e4-d3c2-7890-326745078342', amount=1500.00,
+        currency = 'pkr', status = 'initiated', transaction_type = 'p2p', idempotency_key = 'check_race_key_023')
+      mock_task_delay.assert_not_called()
+    mock_task_delay.assert_called_once_with(txn.id)
+
+  @patch('transactions.tasks.breaker_call')
+  def test_task_bypasses_state_machine_validation(self, mock_breaker):
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_breaker.return_value = (mock_response, None)
+    txn = Transaction.objects.create(from_wallet_id = 'a8b7c6d5-e4f3-a2b1-5657-236578954678', to_wallet_id = 'b9c8d7e6-f5e4-d3c2-5674-675843797789', amount=500.00, currency = 'pkr',
+      status = 'initiated', transaction_type = 'p2p', idempotency_key = 'check_state_bypass')
+    with patch.object(StateMachine, 'transition', wraps=StateMachine.transition) as mock_transition:
+      process_transaction_async(txn.id)
+      self.assertTrue(mock_transition.called)
+
+  @patch('transactions.tasks.shard_context')
+  def test_task_uses_wrong_shard_context_for_historical_transactions(self, mock_shard_context):
+    past_date = timezone.now() - timezone.timedelta(days=45)
+    txn = Transaction.objects.create(from_wallet_id = 'a8b7c6d5-e4f3-a2b1-4567-6748335789ab', to_wallet_id = 'b9c8d7e6-f5e4-d3c2-2567-762326789087', amount=2000.00, currency = 'pkr',
+      status = 'initiated', transaction_type = 'p2p', idempotency_key = 'check_shard_mismatch')
+    Transaction.objects.filter(id=txn.id).update(created_at=past_date)
+    process_transaction_async(txn.id)
+    mock_shard_context.assert_called_with(past_date)

@@ -93,6 +93,16 @@ class TransactionService:
       raise ValueError(f'wrong transa type: {txn_type}')
     
   @classmethod
+  def verify_wallet_balance(cls, wallet_id, amount):
+    try:
+      cls._call_wallet_service('check-balance', {'wallet_id': str(wallet_id), 'amount': str(amount)})
+      return True, None, 200
+    except requests.RequestException:
+      return False, 'the wallet serv is tempor unavail', 503
+    except ValueError:
+      return False, 'not enough funds or wrong wallet.', 400
+    
+  @classmethod
   def initiate_transaction(cls, from_wallet_id, to_wallet_id, amount, currency, idempotency_key, txn_type, metadata=None):
     amount = Decimal(str(amount))
     cls._validate_transaction_data(from_wallet_id, to_wallet_id, amount, txn_type)
@@ -110,18 +120,22 @@ class TransactionService:
   def validate_transaction(cls, transaction_id):
     txn = Transaction.objects.select_for_update().get(id=transaction_id)
     with shard_context(txn.created_at):
+      error_to_raise = None
       with transaction.atomic():
         try:
           cls._call_wallet_service('check-balance', {'wallet_id': str(txn.from_wallet_id), 'amount': str(txn.amount)})
+          return StateMachine.transition(txn, 'validating')
         except (requests.RequestException, ValueError) as e:
           StateMachine.transition(txn, 'failed')
-          raise ValueError(f'the valida. failed: {str(e)}')
-        return StateMachine.transition(txn, 'validating')
-    
+          error_to_raise = ValueError(f'the valida. failed: {str(e)}')
+      if error_to_raise:
+        raise error_to_raise
+      
   @classmethod
   def process_transaction(cls, transaction_id):
     txn = Transaction.objects.select_for_update().get(id=transaction_id)
     with shard_context(txn.created_at):
+      error_to_raise = None
       with transaction.atomic():
         try:
           booking_data = cls._call_wallet_service('reserve', {'wallet_id': str(txn.from_wallet_id), 'amount': str(txn.amount),
@@ -129,29 +143,35 @@ class TransactionService:
           metadata, _ = TransactionMetadata.objects.get_or_create(transaction=txn)
           metadata.external_ref = booking_data.get('booking_id')
           metadata.save()
+          return StateMachine.transition(txn, 'processing')
                      
         except (requests.RequestException, ValueError) as e:
           StateMachine.transition(txn, 'failed')
-          raise ValueError(f'Processing failed: {str(e)}')
-        return StateMachine.transition(txn, 'processing')
+          error_to_raise = ValueError(f'Processing failed: {str(e)}')
+      if error_to_raise:
+        raise error_to_raise
     
   @classmethod
   def settle_transaction(cls, transaction_id):
     txn = Transaction.objects.select_for_update().get(id=transaction_id) 
     with shard_context(txn.created_at):
+      error_to_raise = None
       with transaction.atomic():
         try:
           booking_id = txn.metadata.external_ref
         except TransactionMetadata.DoesNotExist:
           StateMachine.transition(txn, 'failed')
-          raise ValueError("Missing booking reference")
-                
+          error_to_raise = ValueError("Missing booking reference")
+          
+      if not error_to_raise:          
         try:
           cls._call_wallet_service('commit', {'booking_id': booking_id})
+          return StateMachine.transition(txn, 'settled')
         except (requests.RequestException, ValueError) as e:
           StateMachine.transition(txn, 'failed')
-          raise ValueError(f"Settlement failed: {str(e)}")  
-        return StateMachine.transition(txn, 'settled')
+          error_to_raise = ValueError(f"Settlement failed: {str(e)}")  
+      if error_to_raise:
+        raise error_to_raise
     
   @classmethod
   def complete_transaction(cls, transaction_id):
