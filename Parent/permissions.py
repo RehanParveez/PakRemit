@@ -47,7 +47,7 @@ class PakRemitPermission(permissions.BasePermission):
       return str(obj_owner_id) == requesting_user_id
     if hasattr(obj, 'wallet'):
       return str(obj.wallet.user_id) == requesting_user_id
-    for field in ['user_id', 'owner_id', 'customer_id']:
+    for field in ['user_id', 'owner_id', 'customer_id', 'requested_by']:
       if hasattr(obj, field):
         return str(getattr(obj, field)) == requesting_user_id      
     return False

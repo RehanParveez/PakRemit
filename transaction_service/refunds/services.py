@@ -45,7 +45,7 @@ class RefundService:
     with db_transaction.atomic():
       refund_tx = Transaction.objects.create(from_wallet_id=original_tx.to_wallet_id, to_wallet_id=original_tx.from_wallet_id,
         amount=refund.amount, currency=original_tx.currency, status = 'initiated', transaction_type = 'refund',
-          idempotency_key=f'REFUND-{refund.id}-{uuid.uuid4().hex[:8]}')
+          idempotency_key=f'REFUND-{refund.id}')
       refund.status = 'approved'
       refund.approved_by = admin_id
       refund.refund_transaction = refund_tx.id
@@ -57,14 +57,13 @@ class RefundService:
     refund = Refund.objects.get(id=refund_id)
     if refund.status != 'approved':
       raise ValidationError('only the appro refs can be proces.') 
-    refund.status = 'completed'
     if refund.refund_transaction:
       tx = cls._find_original_transaction(refund.refund_transaction)
-      if tx:
-        tx.status = 'completed'
-        tx.completed_at = timezone.now()
-        tx.save(using=tx._state.db) 
-      else:
+      if not tx:
         raise NotFound('the linked refund trans isnt pres in any shard.')
+      tx.status = 'completed'
+      tx.completed_at = timezone.now()
+      tx.save(using=tx._state.db) 
+    refund.status = 'completed' 
     refund.save()
     return refund
