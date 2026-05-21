@@ -2,6 +2,10 @@ from django.db import models
 import uuid
 from django.core.exceptions import ValidationError
 
+class ImmutableQuerySet(models.QuerySet):
+  def update(self, **kwargs):
+    raise ValidationError('the updates are not allowed.')
+
 class RecordEvent(models.Model):
   id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
   event_type = models.CharField(max_length=60, db_index=True)
@@ -11,6 +15,8 @@ class RecordEvent(models.Model):
   user_id = models.UUIDField(null=True, blank=True)
   trace_id = models.CharField(max_length=110, null=True, blank=True) 
   created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+  
+  objects = ImmutableQuerySet.as_manager()
 
   class Meta:
     ordering = ['created_at']

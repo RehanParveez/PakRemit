@@ -6,10 +6,10 @@ from events.services import EventStore, ProjectionBuilder
 from events.serializers.detail import RecordEventSerializer
 from rest_framework.response import Response
 from events.serializers.basic import EventAppendSerializer, EventReplaySerializer
+from rest_framework.exceptions import PermissionDenied
 
 class EventViewSet(viewsets.ViewSet):
   def get_permissions(self):
-    print('ACTION:', self.action)
     if self.action == 'append':
       return [InternalServiceGuard()]
     if self.action in ['wallet_events', 'transaction_events', 'replay']:
@@ -29,9 +29,11 @@ class EventViewSet(viewsets.ViewSet):
   @action(detail=False, methods=['get'], url_path='wallet/(?P<wallet_id>[^/.]+)')
   def wallet_events(self, request, wallet_id=None):
     events = EventStore.get_events_for_aggregate(wallet_id)
-    user_control = request.auth.get('control')
+    user_control = (request.auth or {}).get('control')
     if user_control != 'admin':
-      requesting_user_id = str(request.auth.get('user_id'))
+      requesting_user_id = str((request.auth or {}).get('user_id'))
+      if events.exclude(user_id=requesting_user_id).exists():
+        raise PermissionDenied('you dont have perm to access this wallets recs.')
       events = events.filter(user_id=requesting_user_id)
             
     serializer = RecordEventSerializer(events, many=True)
@@ -40,9 +42,11 @@ class EventViewSet(viewsets.ViewSet):
   @action(detail=False, methods=['get'], url_path='transaction/(?P<transaction_id>[^/.]+)')
   def transaction_events(self, request, transaction_id=None):
     events = EventStore.get_events_for_aggregate(transaction_id)
-    user_control = request.auth.get('control')
+    user_control = (request.auth or {}).get('control')
     if user_control != 'admin':
-      requesting_user_id = str(request.auth.get('user_id'))
+      requesting_user_id = str((request.auth or {}).get('user_id'))
+      if events.exclude(user_id=requesting_user_id).exists():
+        raise PermissionDenied('you dont have perm to access this trans recs.')
       events = events.filter(user_id=requesting_user_id)
             
     serializer = RecordEventSerializer(events, many=True)

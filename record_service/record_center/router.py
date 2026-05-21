@@ -1,15 +1,9 @@
-import uuid
+from events.utils import get_db_shard
 
 class RecordRouter:
   def _get_shard(self, aggregate_id):
-    if not aggregate_id:
-      return 'default'
-    try:
-      shard_index = (uuid.UUID(str(aggregate_id)).int % 2) + 1
-      return f'record_shard_{shard_index}'
-    except (ValueError, TypeError):
-      return 'default'
-
+    return get_db_shard(aggregate_id)
+  
   def db_for_read(self, model, **hints):
     if model._meta.app_label == 'events':
       aggregate_id = hints.get('aggregate_id')
