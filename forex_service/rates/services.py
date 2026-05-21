@@ -38,6 +38,8 @@ class ForexService:
     return None
 
   def convert_amount(self, amount, from_currency, to_currency):
+    if Decimal(amount) < 0:
+      raise ValueError('the amount cant be neg.')
     is_active = CurrencyPair.objects.filter(base_currency=from_currency.lower(), quote_currency=to_currency.lower(), is_active=True
     ).exists()
     if not is_active:

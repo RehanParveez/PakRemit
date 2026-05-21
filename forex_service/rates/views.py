@@ -13,9 +13,9 @@ class ForexViewSet(viewsets.ViewSet):
     self.forex_service = ForexService()
 
   def get_permissions(self):
-    if self.action == 'rates':
+    if self.action in['rates', 'convert']:
       return [permissions.AllowAny()]
-    if self.action == 'update':
+    if self.action == 'update_rate':
       return [PakRemitPermission()] 
     return [PakRemitPermission()]
 
@@ -35,9 +35,12 @@ class ForexViewSet(viewsets.ViewSet):
     serializer = CurrencyConversionSerializer(data=request.query_params)
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
-    converted_amount = self.forex_service.convert_amount(amount=data['amount'], from_currency=data['from_currency'], to_currency=data['to_currency'])
-    rate = self.forex_service.get_current_rate(data['from_currency'], data['to_currency'])
-    return Response({'converted_amount': float(converted_amount), 'rate': float(rate)})
+    try:
+      converted_amount = self.forex_service.convert_amount(amount=data['amount'], from_currency=data['from_currency'], to_currency=data['to_currency'])
+      rate = self.forex_service.get_current_rate(data['from_currency'], data['to_currency'])
+      return Response({'converted_amount': float(converted_amount), 'rate': float(rate)})
+    except ValueError as e:
+      return Response({'detail': str(e)}, status=400)
 
   @action(detail=False, methods=['post'])
   def update_rate(self, request):

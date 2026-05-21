@@ -9,9 +9,7 @@ from refunds.serializers.detail import RefundDetailSerializer
 from rest_framework.test import APIRequestFactory, force_authenticate
 from transactions.models import Transaction
 from refunds.views import RefundViewSet
-from unittest.mock import patch, MagicMock
 from rest_framework.exceptions import NotFound, ValidationError
-
 
 def make_transaction(status = 'completed', amount = '1000.00'):
   return Transaction.objects.create(from_wallet_id=uuid.uuid4(), to_wallet_id=uuid.uuid4(), amount=Decimal(amount), currency = 'pkr', status=status,
