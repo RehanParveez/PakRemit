@@ -43,3 +43,8 @@ class RefundPermission(permissions.BasePermission):
     if obj.completed_at < time_limit:
       return False
     return True
+  
+class InternalServiceGuard(permissions.BasePermission):
+  def has_permission(self, request, view):
+    token = request.headers.get('X-Internal-Token')
+    return token == settings.INTERNAL_SERVICE_SECRET

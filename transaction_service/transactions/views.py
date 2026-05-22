@@ -8,6 +8,8 @@ from django.utils.dateparse import parse_date
 from django.db.models import Q
 from rest_framework.response import Response
 from transactions.services import TransactionService, shard_context, IdempotencyService
+from transactions.permissions import InternalServiceGuard
+from transactions.serializers.basic import TransactionSerializer1
 
 class TransactionPagination(PageNumberPagination):
     page_size = 40
@@ -74,3 +76,19 @@ class TransactionViewSet(viewsets.ReadOnlyModelViewSet):
     response_data = serializer.data
     IdempotencyService.cache_response(idempotency_key, response_data)
     return Response(response_data, status=201)
+  
+  @action(detail=False, methods=['get'], url_path='internal-lookup', permission_classes=[InternalServiceGuard])
+  def internal_lookup(self, request):
+    txn_id = request.query_params.get('id')
+    txn_date = request.query_params.get('date')
+    if not txn_id:
+      return Response({'err': 'the rransaction id parameter is need.'}, status=400)     
+    query_timestamp = parse_date(txn_date) if txn_date else None
+        
+    with shard_context(timestamp=query_timestamp):
+      try:
+        txn = Transaction.objects.get(id=txn_id)
+        serializer = TransactionSerializer1(txn)
+        return Response(serializer.data, status=200)
+      except Transaction.DoesNotExist:
+        return Response({'err': 'the transaction is not pres. in specified shard'}, status=404)

@@ -5,12 +5,13 @@ from parent.permissions import PakRemitPermission
 from statements.serializers.basic import StatementUploadSerializer, DifferenceResolveSerializer, StatementListSerializer
 from rest_framework.decorators import action
 from statements.services import StatementParserService, SettlementService
-from statements.tasks import process_uploaded_statement
 from rest_framework.response import Response
+from rest_framework.parsers import MultiPartParser, FormParser
 
 class StatementViewSet(viewsets.ModelViewSet):
   queryset = BankStatement.objects.all()
   serializer_class = BankStatementSerializer
+  parser_classes = (MultiPartParser, FormParser)
     
   def get_permissions(self):
     if self.action in ['upload', 'settle']:
@@ -31,14 +32,15 @@ class StatementViewSet(viewsets.ModelViewSet):
     statement = serializer.save()
         
     file = request.FILES.get('file')
-    if file.name.endswith('.csv'):
+    if file and file.name.endswith('.csv'):
       StatementParserService.parse_csv(file, statement)
-    process_uploaded_statement.delay(str(statement.id))
     return Response({'message': 'the statement is uploaded', 'statement_id': str(statement.id)}, status=201)
     
   @action(detail=True, methods=['post'])
   def settle(self, request, pk=None):
     statement = self.get_object()
+    if statement.status in ['processing', 'completed']:
+      return Response({'err': 'the statement is alr proce or curr proce.'}, status=400)
     result = SettlementService.settlement_statement(str(statement.id))
     return Response({'message': 'settlement completed', 'matched_count': result['matched_count'], 'difference_count': result['difference_count']}, status=200)
 

@@ -58,7 +58,7 @@ class SettlementMatch(BaseModel):
     ('unmatched', 'Unmatched'),
     ('disputed', 'Disputed'),
   )
-  internal_transaction_id = models.UUIDField()
+  internal_transaction_id = models.UUIDField(null=True, blank=True)
   bank_transaction = models.ForeignKey(BankTransaction, on_delete=models.CASCADE, related_name = 'matches')
   match_confidence = models.IntegerField(default=0)
   status = models.CharField(max_length=30, choices=STATUS_CHOICES, default = 'matched')
