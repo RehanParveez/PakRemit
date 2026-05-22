@@ -13,7 +13,7 @@ import requests
 @shared_task
 def retry_pending_webhooks():
   now = timezone.now()
-  pending_count = WebhookDelivery.objects.filter(status = 'pending', next_retry_at__lte=now).count()
+  pending_count = WebhookDelivery.objects.filter(status = 'failed', next_retry_at__lte=now).count()
   WebhookService.retry_failed_webhooks()
   success_count = WebhookDelivery.objects.filter(status = 'sent', updated_at__gte=now).count()
   subject = 'webhook retry'
@@ -60,20 +60,29 @@ def dispatch_webhook(delivery_id):
   try:
     delivery = WebhookDelivery.objects.get(id=delivery_id)
   except WebhookDelivery.DoesNotExist:
-    return f"Delivery {delivery_id} not found."
+    return f'Delivery {delivery_id} is not pres.'
   endpoint = delivery.endpoint
-  payload_data = json.dumps(delivery.payload)
-  signature = hmac.new(endpoint.secret.encode(), payload_data.encode(), hashlib.sha256 ).hexdigest()
-  headers = {'Content-Type': 'application/json', 'X-PakRemit-Signature': signature, 'User-Agent': 'PakRemit-Webhook-Dispatcher/1.0'}
+  signature = WebhookService._generate_signature(delivery.payload, endpoint.secret)
+  headers = {'Content-Type': 'application/json', 'X-PakRemit-Signature': signature, 'X-Event-Type': delivery.event_type,
+    'User-Agent': 'PakRemit-Webhook-Dispatcher/1.0'}
 
   try:
-    response = requests.post(endpoint.url, data=payload_data, headers=headers, timeout=10)
-    delivery.status = 'sent' if response.status_code < 400 else 'failed'
+    response = requests.post(endpoint.url, json=delivery.payload, headers=headers, timeout=10)
+    delivery.attempts += 1
     delivery.response_code = response.status_code
     delivery.response_body = response.text[:1000] 
+    if 200 <= response.status_code < 300:
+      delivery.status = 'sent'
+    else:
+      delivery.status = 'failed'
+      delivery.next_retry_at = timezone.now() + timedelta(seconds=30)
+      
   except requests.exceptions.RequestException as e:
+    delivery.attempts += 1
     delivery.status = 'failed'
     delivery.response_body = str(e)
+    delivery.next_retry_at = timezone.now() + timedelta(seconds=30)
+    
   delivery.updated_at = timezone.now()
   delivery.save()
   return f'delivery {delivery_id} status {delivery.status}'
