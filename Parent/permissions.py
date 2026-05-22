@@ -17,6 +17,8 @@ class PakRemitPermission(permissions.BasePermission):
     if not auth:
       return False
     user_control = auth.get('control')
+    if getattr(view, 'action', None) == 'update_rate':
+      return user_control == 'admin'
     is_staff = auth.get('is_staff', False)
     is_verified = auth.get('is_kyc_verified', False)
     if user_control == 'admin':

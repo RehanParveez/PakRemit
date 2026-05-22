@@ -121,6 +121,11 @@ class ForexViewSetTests(APITestCase):
     self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
     self.assertIn('detail', response.data)
 
+  @patch('rates.services.RateCacheService.cache_rate')
+  def test_convert_caches_unnormalized_currency_keys(self, mock_cache_rate):
+    self.client.get(self.convert_url, {'amount': '100.00', 'from_currency': 'USD', 'to_currency': 'PKR'})
+    mock_cache_rate.assert_called_with('USD', 'PKR', self.rate.rate)
+
   def test_get_permissions_action_name_mismatch(self):
     viewset = ForexViewSet()
     viewset.action = 'update_rate'

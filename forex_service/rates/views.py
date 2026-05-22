@@ -43,9 +43,7 @@ class ForexViewSet(viewsets.ViewSet):
       return Response({'detail': str(e)}, status=400)
 
   @action(detail=False, methods=['post'])
-  def update_rate(self, request):
-    if request.auth.get('control') != 'admin':
-      return Response({'detail': 'the admin access is need.'}, status=403)     
+  def update_rate(self, request):     
     serializer = RateUpdateSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     ExchangeRate.objects.create(from_currency=serializer.validated_data['from_currency'].lower(), to_currency=serializer.validated_data['to_currency'].lower(),
