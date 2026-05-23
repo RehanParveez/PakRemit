@@ -22,7 +22,7 @@ def shard_context(timestamp=None):
     clear_current_shard()
 
 class StateMachine:
-  VALID_TRANSITIONS = {'initiated': ['validating', 'failed'], 'validating': ['processing', 'failed'],
+  VALID_TRANSITIONS = {'pending': ['validating'], 'initiated': ['validating', 'failed'], 'validating': ['processing', 'failed'],
     'processing': ['clearing', 'failed'], 'clearing': ['settled', 'failed'], 'settled': ['completed', 'failed'],
     'completed': ['refunded'], 'failed': [], 'refunded': []}
     

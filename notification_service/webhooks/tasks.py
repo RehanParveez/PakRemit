@@ -5,9 +5,6 @@ from webhooks.services import WebhookService
 from django.core.mail import send_mail
 from django.conf import settings
 from datetime import timedelta
-import json
-import hmac
-import hashlib
 import requests
 
 @shared_task
@@ -46,7 +43,7 @@ status: completed
 
 @shared_task(name='webhooks.tasks.trigger_transaction_webhook')
 def trigger_transaction_webhook(transaction_id, merchant_id):
-  endpoints = WebhookEndpoint.objects.filter(merchant_id=merchant_id, is_active=True, events__contains = 'transaction.completed')
+  endpoints = WebhookEndpoint.objects.filter(merchant_id=merchant_id, is_active=True, events__contains = ['transaction.completed'])
   if not endpoints.exists():
     return f'no active webhooks pres {merchant_id}'
   for endpoint in endpoints:

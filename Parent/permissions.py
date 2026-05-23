@@ -25,7 +25,7 @@ class PakRemitPermission(permissions.BasePermission):
       return True
     if is_staff:
       return True
-    if not is_verified:
+    if user_control == 'user' and not is_verified:
       return False
 
     allowed_control = ['user', 'merchant', 'agent']

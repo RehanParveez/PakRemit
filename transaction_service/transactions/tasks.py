@@ -21,7 +21,7 @@ def process_transaction_async(transaction_id):
     return f'transaction {transaction_id} is not pres.'
   with shard_context(raw_txn.created_at):
     with transaction.atomic():
-      txn = Transaction.objects.select_for_update().filter(id=transaction_id).first()
+      txn = Transaction.objects.filter(id=transaction_id).first()
       StateMachine.transition(txn, 'validating')
       url_reserve = f'{settings.WALLET_SERVICE_URL}/wallets/wallet/reserve/'
       headers = {'X-Internal-Token': settings.INTERNAL_SERVICE_SECRET}
