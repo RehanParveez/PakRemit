@@ -1,0 +1,151 @@
+databases:
+  - name: db-identity
+    databaseName: identity_db
+    user: admin
+
+  - name: db-wallet
+    databaseName: wallet_db
+    user: admin
+
+  - name: db-transaction
+    databaseName: transaction_db
+    user: admin
+
+  - name: db-record
+    databaseName: record_db
+    user: admin
+
+  - name: db-forex
+    databaseName: forex_db
+    user: admin
+
+  - name: db-settlement
+    databaseName: settlement_db
+    user: admin
+
+  - name: db-notification
+    databaseName: notification_db
+    user: admin
+
+services:
+  - type: redis
+    name: pakremit-shared-redis
+    ipAllowList: []
+
+  - type: web
+    name: pakremit-identity-service
+    env: python
+    rootDir: identity_service
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn identity_center.wsgi:application"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-identity
+          property: connectionString
+      - key: SECRET_KEY
+        generate: true
+
+  - type: web
+    name: pakremit-wallet-service
+    env: python
+    rootDir: wallet_service
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn wallet_center.wsgi:application"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-wallet
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: pakremit-shared-redis
+          property: connectionString
+      - key: SECRET_KEY
+        generate: true
+
+  - type: web
+    name: pakremit-transaction-service
+    env: python
+    rootDir: transaction_service
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn transaction_center.wsgi:application"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-transaction
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: pakremit-shared-redis
+          property: connectionString
+      - key: SECRET_KEY
+        generate: true
+
+  - type: web
+    name: pakremit-record-service
+    env: python
+    rootDir: record_service
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn record_center.wsgi:application"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-record
+          property: connectionString
+      - key: SECRET_KEY
+        generate: true
+
+  - type: web
+    name: pakremit-forex-service
+    env: python
+    rootDir: forex_service
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn forex_center.wsgi:application"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-forex
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: pakremit-shared-redis
+          property: connectionString
+      - key: SECRET_KEY
+        generate: true
+
+  - type: web
+    name: pakremit-settlement-service
+    env: python
+    rootDir: settlement_service
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn settlement_center.wsgi:application"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-settlement
+          property: connectionString
+      - key: SECRET_KEY
+        generate: true
+
+  - type: web
+    name: pakremit-notification-service
+    env: python
+    rootDir: notification_service
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn notification_center.wsgi:application"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: db-notification
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: pakremit-shared-redis
+          property: connectionString
+      - key: SECRET_KEY
+        generate: true
