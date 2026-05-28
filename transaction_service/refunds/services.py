@@ -2,7 +2,6 @@ from transactions.models import Transaction
 from rest_framework.exceptions import NotFound, ValidationError
 from refunds.models import Refund
 from django.db import transaction as db_transaction
-import uuid
 from django.utils import timezone
 
 class RefundService:

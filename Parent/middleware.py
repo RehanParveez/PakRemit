@@ -16,7 +16,7 @@ class PakRemitTracingMiddleware:
     trace_id = request.headers.get('X-Trace-ID')
     if not trace_id:
       trace_id = f'pk_remit_{uuid.uuid4().hex[:12]}' 
-        
+         
     _thread_locals.trace_id = trace_id
     request.trace_id = trace_id
     logger.info(f'trace: {trace_id} {request.method} {request.path}')

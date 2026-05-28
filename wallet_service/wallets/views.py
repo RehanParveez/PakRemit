@@ -13,6 +13,7 @@ from parent.sharding_utils import set_current_shard, clear_current_shard
 from rest_framework_simplejwt.authentication import JWTTokenUserAuthentication
 from parent.authentication import ServiceJWTAuthentication
 from rest_framework.authentication import SessionAuthentication
+from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
 class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
   queryset = Wallet.objects.all()
@@ -46,6 +47,12 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     user_id = auth_data.get('user_id')
     return WalletSelector.get_user_wallets(user_id)
 
+  @extend_schema(
+    summary = 'Create Wallet',
+    description = 'Internal service hook to provision a new wallet on the assigned database shard.',
+    parameters=[
+      OpenApiParameter(name='X-Internal-Token', type=str, location=OpenApiParameter.HEADER, required=True, description="Internal verification token.")
+    ], responses={201: WalletSerializer})
   @action(detail=False, methods=['post'], authentication_classes=[], url_path = 'create-internal')
   def create_internal(self, request):
     serializer = InternalWalletCreateSerializer(data=request.data)
@@ -55,7 +62,11 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     wallet = WalletService.create_wallet(user_id=user_id, currency=currency)
     response_serializer = WalletSerializer(wallet)
     return Response(response_serializer.data, status=201)
-
+  
+  @extend_schema(
+    summary = 'Get Wallet Details & History',
+    description = 'Fetches real-time status, active tier, and a fully aggregated transaction history for a specific wallet.',
+    responses={200: OpenApiResponse(description = 'Wallet details with history payload.')})
   def retrieve(self, request, *args, **kwargs):
     wallet = self.get_object()
     serializer = self.get_serializer(wallet)
@@ -67,6 +78,12 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     data['transaction_history'] = history
     return Response(data, status=200)
 
+  @extend_schema(
+    summary = 'Upgrade Wallet Tier',
+    description = 'Upgrades limits tier. Expected values are tier1, tier2, or tier3.',
+    parameters=[OpenApiParameter(name = 'X-Internal-Token', type=str, location=OpenApiParameter.HEADER, required=True)
+      ], request={'application/json': {'type': 'object', 'properties': {'tier': {'type': 'string', 'enum': ['tier1', 'tier2', 'tier3']}},
+        'required': ['tier']}})
   @action(detail=True, methods=['patch'], authentication_classes=[], url_path = 'upgrade_tier')
   def upgrade_tier(self, request, pk=None):
     wallet = self.get_object()
@@ -78,6 +95,12 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
       return Response(WalletSerializer(wallet).data, status=200)
     return Response({'err': 'wrong tier. it s/h be tier1, tier2, or tier3.'}, status=400)
   
+  @extend_schema(
+    summary = 'Check Sufficient Balance',
+    description = 'Verifies if a wallet has sufficient available balance before executing cross-service actions.',
+    parameters=[OpenApiParameter(name='X-Internal-Token', type=str, location=OpenApiParameter.HEADER, required=True)],
+      request={'application/json': {'type': 'object', 'properties': {'wallet_id': {'type': 'integer'},
+        'amount': {'type': 'string', 'description': 'Decimal string format'}}, 'required': ['wallet_id', 'amount']}})
   @action(detail=False, methods=['post'], permission_classes=[InternalServiceGuard], authentication_classes=[], url_path = 'check-balance')
   def check_balance(self, request):
     from parent.sharding_utils import get_shard_for_user, set_current_shard, clear_current_shard
@@ -109,6 +132,11 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     finally:
       clear_current_shard()
 
+  @extend_schema(
+    summary = 'Only admin can Freeze Wallet',
+    description = 'Immediately locks a wallet to prevent inbound and outbound transactions. Evaluated during fraud sweeps.',
+    responses={200: OpenApiResponse(description="Wallet status updated to frozen.")}
+  )
   @action(detail=True, methods=['post'])
   def freeze(self, request, pk=None):
     auth = JWTTokenUserAuthentication()
@@ -124,6 +152,11 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     wallet.save(update_fields=['status']) 
     return Response({'message': f'wallet {wallet.id} is now frozen.'}, status=200)
   
+  @extend_schema(
+    summary = 'Only admin can Unfreeze Wallet',
+    description = 'Restores an active status to a previously frozen wallet.',
+    responses={200: OpenApiResponse(description = 'Wallet status updated to active.')}
+  )
   @action(detail=True, methods=['post'])
   def unfreeze(self, request, pk=None):
     wallet = self.get_object()
@@ -133,6 +166,12 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     wallet.save(update_fields=['status']) 
     return Response({'message': f'Wallet {wallet.id} is now active.'}, status=200)
   
+  @extend_schema(
+    summary = 'Reserve Record Funds',
+    description = 'Places a temporary lock on funds for a pending transaction across distributed shards. Returns a booking ID.',
+    parameters=[OpenApiParameter(name='X-Internal-Token', type=str, location=OpenApiParameter.HEADER, required=True)],
+    request={'application/json': {'type': 'object', 'properties': {'wallet_id': {'type': 'integer'}, 'amount': {'type': 'string'},
+      'transaction_id': {'type': 'string'}}, 'required': ['wallet_id', 'amount', 'transaction_id']}})
   @action(detail=False, methods=['post'], authentication_classes=[])
   def reserve(self, request):
     wallet_id = request.data.get('wallet_id') 
@@ -155,7 +194,13 @@ class WalletViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
       return Response({'err': str(e)}, status=400)
     finally:
       clear_current_shard()
-
+  
+  @extend_schema(
+    summary='Settle Booked Funds',
+    description = 'Commits a previously reserved booking tied to a transaction ID, permanently deducting the balance.',
+    parameters=[OpenApiParameter(name='X-Internal-Token', type=str, location=OpenApiParameter.HEADER, required=True)],
+      request={'application/json': {'type': 'object', 'properties': {'transaction_id': {'type': 'string'}
+       }, 'required': ['transaction_id']}})
   @action(detail=False, methods=['post'], authentication_classes=[])
   def settle(self, request):
     transaction_id = request.data.get('transaction_id')

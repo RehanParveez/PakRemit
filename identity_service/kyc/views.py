@@ -7,6 +7,7 @@ from kyc.serializers.basic import KYCSerializer1
 from kyc.serializers.detail import KYCDetailSerializer
 from kyc.services import KYCService, BiometricService
 from rest_framework.response import Response
+from drf_spectacular.utils import extend_schema
 
 class KYCViewSet(viewsets.ModelViewSet):
   queryset = KYCProfile.objects.all()
@@ -38,7 +39,12 @@ class KYCViewSet(viewsets.ModelViewSet):
     if user_control == 'admin':
       return self.queryset
     return self.queryset.filter(user=user)
-
+  
+  @extend_schema(
+    summary = 'Submit identity verifi. docs',
+    description = 'Uploads front and back images of CNIC alongside a verification utility bill.',
+    responses={201: KYCDetailSerializer}
+  )
   @action(detail=False, methods=['post'])
   def submit(self, request):
     serializer = self.get_serializer(data=request.data)
@@ -47,7 +53,13 @@ class KYCViewSet(viewsets.ModelViewSet):
       cnic_back=serializer.validated_data.get('cnic_back_image'), utility_bill=serializer.validated_data.get('utility_bill_image'))
     response_serializer = KYCDetailSerializer(profile)
     return Response(response_serializer.data, status=201)
-
+  
+  @extend_schema(
+    summary = 'Only Admin can approve KYC documentation profile',
+    description = 'Evaluates a submitted profile and upgrades user capability into designated transaction tiers.',
+    request={
+      'application/json': {'type': 'object', 'properties': { 'tier': {'type': 'string', 'enum': ['tier1', 'tier2', 'tier3'], 'default': 'tier1'}
+        }, 'required': ['tier']}})
   @action(detail=True, methods=['post'])
   def approve(self, request, pk=None):
     profile = self.get_object()
@@ -57,14 +69,24 @@ class KYCViewSet(viewsets.ModelViewSet):
       return Response({'err': 'wrong tier. it s/h be tier1, tier2, or tier3.'}, status=400)
     KYCService.approve_kyc(kyc_profile=profile, admin_user=request.user, tier=target_tier)
     return Response({'message': 'the KYC is approv.'})
-
+  
+  @extend_schema(
+    summary = 'Only Admin can reject KYC documentation profile ',
+    description = 'Marks verification profiling as rejected and stamps a validation context mismatch reason.',
+    request={'application/json': {'type': 'object', 'properties': {'reason': {'type': 'string', 'default': 'unclear documents'}
+      }, 'required': ['reason']}})
   @action(detail=True, methods=['post'])
   def reject(self, request, pk=None):
     profile = self.get_object()
     reason_text = request.data.get('reason', 'unclear documents')
     KYCService.reject_kyc(kyc_profile=profile, reason=reason_text, admin_user=request.user)
     return Response({'messag': 'the KYC is reject'})
-
+  
+  @extend_schema(
+    summary = 'Verify biometric hash parameters with NADRA',
+    description = 'Transmits raw fingerprint input matrices to external NADRA systems for remote biological auditing.',
+    request={'application/json': {'type': 'object', 'properties': {'biometric_raw': {'type': 'string'}
+      }, 'required': ['biometric_raw']}})
   @action(detail=False, methods=['post'])
   def verify_biometric(self, request):
     raw_input = request.data.get('biometric_raw')

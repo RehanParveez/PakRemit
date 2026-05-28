@@ -1,5 +1,4 @@
 from django.dispatch import receiver
-from django.dispatch import receiver
 from django.db.models.signals import post_save
 from transactions.models import Transaction
 from django.db import transaction

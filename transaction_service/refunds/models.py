@@ -1,6 +1,5 @@
 from django.db import models
 from parent.models import BaseModel
-from transactions.models import Transaction
 
 class Refund(BaseModel):
   STATUS_CHOICES = (

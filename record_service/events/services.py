@@ -1,6 +1,5 @@
 from django.db import transaction
 from events.models import EventProjection, RecordEvent
-from record_center.router import RecordRouter
 from operator import attrgetter
 from django.conf import settings
 from events.utils import get_db_shard
