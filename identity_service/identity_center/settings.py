@@ -89,12 +89,21 @@ WSGI_APPLICATION = 'identity_center.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
+# DATABASES = {
+#     'default': dj_database_url.config(
+#         default='postgres://postgres:rehpostgre1@localhost:5431/identity_db',
+#         conn_max_age=600 
+#     )
+# }
+
 DATABASES = {
-    'default': dj_database_url.config(
-        default='postgres://postgres:rehpostgre1@localhost:5431/identity_db',
-        conn_max_age=600 
-    )
+    'default': {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
+    }
 }
+
+
 
 
 # Password validation
